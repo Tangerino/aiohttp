@@ -719,6 +719,140 @@ async def test_dead_socket():
     check(not reused, 'the dead socket was replaced by a new connection')
 
 
+class _StuckWriter:
+    """The session's writer when the peer stopped reading: the send never ends."""
+
+    def __init__(self, writer):
+        self._writer = writer
+        self.sends = 0
+
+    def write(self, data):
+        self.sends += 1
+
+    async def drain(self):
+        await asyncio.sleep(3600)
+
+    def __getattr__(self, name):
+        return getattr(self._writer, name)
+
+
+class _BrokenConn:
+    """A connection that opens but cannot send. Both the reader and the writer."""
+
+    def __init__(self):
+        self.closed = False
+        self.sends = 0
+
+    def write(self, data):
+        self.sends += 1
+        raise OSError(104)
+
+    async def aclose(self):
+        self.closed = True
+
+
+class _CountConnects:
+    """Context manager that counts the connections opened inside it."""
+
+    def __enter__(self):
+        self.count = 0
+        self._orig = asyncio.open_connection
+        asyncio.open_connection = self._open
+        return self
+
+    def __exit__(self, *args):
+        asyncio.open_connection = self._orig
+
+    async def _open(self, *args, **kwargs):
+        self.count += 1
+        return await self._orig(*args, **kwargs)
+
+
+async def _keep_alive(s):
+    # One request, leaving the session with a kept-alive socket to reuse.
+    async with s.get('/get') as r:
+        status = r.status
+        await r.read()
+    if status != 200:
+        raise ServiceUnavailable('/get -> %d' % status)
+    if s._writer is None:
+        raise SkipTest('the server did not keep the connection alive')
+
+
+async def test_post_not_resent():
+    # A POST whose send failed may have reached the server: sending it again
+    # could apply it twice. The error goes to the caller.
+    step('POST /post on a kept-alive socket whose send fails')
+    async with aiohttp.ClientSession(base_url=HTTP_BASE, timeout=10) as s:
+        await _keep_alive(s)
+        dead = s._writer = _DeadWriter(s._writer)
+        status = None
+        with _CountConnects() as connects:
+            try:
+                async with s.post('/post', data='once') as r:
+                    status = r.status
+                    await r.read()
+            except OSError:
+                pass
+        dropped = s._writer is None
+    check(status is None, 'the POST raises OSError (got status %s)' % status)
+    check(dead.sends == 1, 'the POST was sent once (%d)' % dead.sends)
+    check(connects.count == 0, 'no connection was opened to send it again (%d)' % connects.count)
+    check(dropped, 'the dead socket was dropped')
+
+
+async def test_send_timeout():
+    # A send that times out on a reused socket is a timeout, not a dead socket.
+    step('GET /get on a kept-alive socket whose send never ends, timeout=1')
+    async with aiohttp.ClientSession(base_url=HTTP_BASE, timeout=10) as s:
+        await _keep_alive(s)
+        stuck = s._writer = _StuckWriter(s._writer)
+        status = None
+        timed_out = False
+        t0 = ticks_ms()
+        with _CountConnects() as connects:
+            try:
+                async with s.get('/get', timeout=1) as r:
+                    status = r.status
+                    await r.read()
+            except asyncio.TimeoutError:
+                timed_out = True
+        dt = ticks_diff(ticks_ms(), t0)
+    check(timed_out, 'the request raises TimeoutError (got status %s)' % status)
+    check(stuck.sends == 1, 'the request was sent once (%d)' % stuck.sends)
+    check(connects.count == 0, 'no connection was opened to send it again (%d)' % connects.count)
+    check(dt < 3000, 'it fails at the timeout (took %d ms)' % dt)
+
+
+async def test_resend_fails():
+    # When the resend fails too, the connection opened for it must not be left
+    # open: it is closed before the error reaches the caller.
+    step('GET /get: the send fails, and so does the resend on a new connection')
+    broken = _BrokenConn()
+
+    async def open_broken(*args, **kwargs):
+        return broken, broken
+
+    failed = False
+    closed = False
+    async with aiohttp.ClientSession(base_url=HTTP_BASE, timeout=10) as s:
+        await _keep_alive(s)
+        s._writer = _DeadWriter(s._writer)
+        orig = asyncio.open_connection
+        asyncio.open_connection = open_broken
+        try:
+            async with s.get('/get') as r:
+                await r.read()
+        except OSError:
+            failed = True
+            closed = broken.closed
+        finally:
+            asyncio.open_connection = orig
+    check(failed, 'the request raises OSError')
+    check(broken.sends == 1, 'the request was sent again once (%d)' % broken.sends)
+    check(closed, 'the connection opened for the resend was closed at once')
+
+
 async def test_timeout_override():
     # A per-request timeout must override the session default. Session default is
     # generous; the tight per-call value is what should fire.
@@ -758,6 +892,9 @@ TESTS = (
     ('timeout_generous', test_timeout_generous),
     ('read_pieces', test_read_pieces),
     ('dead_socket', test_dead_socket),
+    ('post_not_resent', test_post_not_resent),
+    ('send_timeout', test_send_timeout),
+    ('resend_fails', test_resend_fails),
     ('timeout_override', test_timeout_override),
 )
 
