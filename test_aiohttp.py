@@ -678,6 +678,47 @@ async def test_read_pieces():
     check(whole, 'the pieces add up to the whole body (valid JSON)')
 
 
+class _DeadWriter:
+    """The session's writer after its socket died: every send fails.
+
+    Everything else is the real writer's, so the session can still close it.
+    """
+
+    def __init__(self, writer):
+        self._writer = writer
+        self.sends = 0
+
+    def write(self, data):
+        self.sends += 1
+        raise OSError(104)  # ECONNRESET
+
+    def __getattr__(self, name):
+        return getattr(self._writer, name)
+
+
+async def test_dead_socket():
+    # A kept-alive socket that died between two requests makes the send fail.
+    # The client must reconnect once and resend, not surface the error.
+    step('two GET /get on one session, the second on a socket whose send fails')
+    async with aiohttp.ClientSession(base_url=HTTP_BASE, timeout=10) as s:
+        async with s.get('/get') as r:
+            first = r.status
+            await r.read()
+        if first >= 500:
+            raise ServiceUnavailable('/get -> %d' % first)
+        if s._writer is None:
+            raise SkipTest('the server did not keep the connection alive')
+        dead = s._writer = _DeadWriter(s._writer)
+        async with s.get('/get') as r:
+            second = r.status
+            await r.read()
+            reused = s.last_reused
+    check(first == 200, 'first request returns 200 (got %s)' % first)
+    check(dead.sends == 1, 'second request tried the kept-alive socket once (%d)' % dead.sends)
+    check(second == 200, 'request on a dead keep-alive socket returns 200 (got %s)' % second)
+    check(not reused, 'the dead socket was replaced by a new connection')
+
+
 async def test_timeout_override():
     # A per-request timeout must override the session default. Session default is
     # generous; the tight per-call value is what should fire.
@@ -716,6 +757,7 @@ TESTS = (
     ('timeout_read', test_timeout_read),
     ('timeout_generous', test_timeout_generous),
     ('read_pieces', test_read_pieces),
+    ('dead_socket', test_dead_socket),
     ('timeout_override', test_timeout_override),
 )
 

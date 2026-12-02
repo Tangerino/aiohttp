@@ -134,7 +134,7 @@ async def _aclose(reader, writer):
                 abort()
         try:
             await writer.wait_closed()
-        except (OSError, ConnectionError):
+        except OSError:
             pass
 
 
@@ -947,8 +947,10 @@ class ClientSession:
         try:
             writer.write(query)
             await _with_timeout(writer.drain(), timeout)
-        except (OSError, ConnectionError):
+        except OSError:
             # A reused keep-alive socket died on write — reconnect once and resend.
+            # (OSError alone: it covers ConnectionError on CPython, and MicroPython
+            # has no ConnectionError -- naming it here raised NameError instead.)
             if not reused:
                 raise
             await self._close_conn()
