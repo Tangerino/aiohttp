@@ -741,12 +741,31 @@ class _BrokenConn:
 
     def __init__(self):
         self.closed = False
+        self.sends = 0
 
     def write(self, data):
+        self.sends += 1
         raise OSError(104)
 
     async def aclose(self):
         self.closed = True
+
+
+class _CountConnects:
+    """Context manager that counts the connections opened inside it."""
+
+    def __enter__(self):
+        self.count = 0
+        self._orig = asyncio.open_connection
+        asyncio.open_connection = self._open
+        return self
+
+    def __exit__(self, *args):
+        asyncio.open_connection = self._orig
+
+    async def _open(self, *args, **kwargs):
+        self.count += 1
+        return await self._orig(*args, **kwargs)
 
 
 async def _keep_alive(s):
@@ -768,15 +787,17 @@ async def test_post_not_resent():
         await _keep_alive(s)
         dead = s._writer = _DeadWriter(s._writer)
         status = None
-        try:
-            async with s.post('/post', data='once') as r:
-                status = r.status
-                await r.read()
-        except OSError:
-            pass
+        with _CountConnects() as connects:
+            try:
+                async with s.post('/post', data='once') as r:
+                    status = r.status
+                    await r.read()
+            except OSError:
+                pass
         dropped = s._writer is None
     check(status is None, 'the POST raises OSError (got status %s)' % status)
     check(dead.sends == 1, 'the POST was sent once (%d)' % dead.sends)
+    check(connects.count == 0, 'no connection was opened to send it again (%d)' % connects.count)
     check(dropped, 'the dead socket was dropped')
 
 
@@ -789,21 +810,23 @@ async def test_send_timeout():
         status = None
         timed_out = False
         t0 = ticks_ms()
-        try:
-            async with s.get('/get', timeout=1) as r:
-                status = r.status
-                await r.read()
-        except asyncio.TimeoutError:
-            timed_out = True
+        with _CountConnects() as connects:
+            try:
+                async with s.get('/get', timeout=1) as r:
+                    status = r.status
+                    await r.read()
+            except asyncio.TimeoutError:
+                timed_out = True
         dt = ticks_diff(ticks_ms(), t0)
     check(timed_out, 'the request raises TimeoutError (got status %s)' % status)
     check(stuck.sends == 1, 'the request was sent once (%d)' % stuck.sends)
+    check(connects.count == 0, 'no connection was opened to send it again (%d)' % connects.count)
     check(dt < 3000, 'it fails at the timeout (took %d ms)' % dt)
 
 
 async def test_resend_fails():
     # When the resend fails too, the connection opened for it must not be left
-    # open: the session closes it.
+    # open: it is closed before the error reaches the caller.
     step('GET /get: the send fails, and so does the resend on a new connection')
     broken = _BrokenConn()
 
@@ -811,6 +834,7 @@ async def test_resend_fails():
         return broken, broken
 
     failed = False
+    closed = False
     async with aiohttp.ClientSession(base_url=HTTP_BASE, timeout=10) as s:
         await _keep_alive(s)
         s._writer = _DeadWriter(s._writer)
@@ -821,10 +845,12 @@ async def test_resend_fails():
                 await r.read()
         except OSError:
             failed = True
+            closed = broken.closed
         finally:
             asyncio.open_connection = orig
     check(failed, 'the request raises OSError')
-    check(broken.closed, 'the connection opened for the resend was closed')
+    check(broken.sends == 1, 'the request was sent again once (%d)' % broken.sends)
+    check(closed, 'the connection opened for the resend was closed at once')
 
 
 async def test_timeout_override():

@@ -522,7 +522,7 @@ _UNSET = object()
 
 # Methods that may be sent again when a send on a reused socket fails (RFC 9110,
 # 9.2.2). POST and PATCH are not among them.
-_IDEMPOTENT = ('GET', 'HEAD', 'PUT', 'DELETE', 'OPTIONS')
+_IDEMPOTENT = ('GET', 'HEAD', 'PUT', 'DELETE', 'OPTIONS', 'TRACE')
 
 
 def _with_timeout(aw, timeout):
@@ -976,8 +976,12 @@ class ClientSession:
             self._writer = writer
             self._conn_key = conn_key
             self.last_reused = False  # instrumentation: stale socket forced a reconnect
-            writer.write(query)
-            await _with_timeout(writer.drain(), timeout)
+            try:
+                writer.write(query)
+                await _with_timeout(writer.drain(), timeout)
+            except OSError:
+                await self._close_conn()
+                raise
         if not is_handshake:
             return reader
         else:
