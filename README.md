@@ -357,6 +357,44 @@ Option B copies to flash (persistent): `cp aiohttp.py : + cp test_aiohttp.py :`,
   client is fine. Re-run or point the endpoints at a healthier host. (httpbin.org in
   particular is often rate-limited.)
 
+### WebSocket conformance (Autobahn|Testsuite)
+
+[`test_autobahn.py`](test_autobahn.py) runs the WebSocket client through the
+[Autobahn|Testsuite](https://github.com/crossbario/autobahn-testsuite) fuzzing server,
+the de-facto conformance suite for RFC 6455. The server drives the client through each
+case (framing, pings, fragmentation, UTF-8, close handling) and grades it. Start the
+server with Docker, then run the same file on either runtime:
+
+```bash
+docker run --rm -p 9001:9001 \
+    -v "$PWD/autobahn/config:/config" -v "$PWD/autobahn/reports:/reports" \
+    crossbario/autobahn-testsuite
+
+python test_autobahn.py             # CPython
+micropython test_autobahn.py        # MicroPython unix port
+python test_autobahn.py 1 40        # only cases 1..40
+```
+
+The graded HTML report is written to `autobahn/reports/clients/index.html`, and the run
+ends with a summary. The [Autobahn workflow](.github/workflows/autobahn.yml) does the
+same on every push and attaches the report to the run as the `autobahn-report` artifact.
+
+| Runtime | Cases | Pass | Failed |
+|---------|-------|------|--------|
+| CPython 3.13 | 247 | 209 | 38 |
+| MicroPython 1.26 (unix port) | 247 | 177 | 70 |
+
+*Pass* counts the grades OK, NON-STRICT and INFORMATIONAL. Cases 9.* (very large
+messages) and 12.* / 13.* (permessage-deflate, not implemented) are excluded in
+[`autobahn/config/fuzzingserver.json`](autobahn/config/fuzzingserver.json).
+
+The cases that fail today are listed in
+[`autobahn/known_failures.txt`](autobahn/known_failures.txt): empty messages are not
+echoed, reserved bits and opcodes are not rejected, control frames between fragments are
+mishandled, invalid close codes are accepted, and on MicroPython invalid UTF-8 is not
+rejected. Known failures are reported but do not fail the run, so the exit status flags
+regressions only; when one starts passing, the runner says which line to delete.
+
 ## Credits
 
 Derived from the
