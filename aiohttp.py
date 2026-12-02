@@ -606,11 +606,14 @@ class ClientResponse:
         return b''.join(chunks)
 
     async def read(self, sz=-1):
-        # On a keep-alive connection the server never closes the socket, so a bare
-        # read(-1) (read-to-EOF) would block forever. When Content-Length is known,
-        # bound the default read to the bytes still outstanding.
-        if sz == -1 and self._content_length is not None:
-            sz = self._content_length - self._read
+        # On a keep-alive connection the server never closes the socket, so a read
+        # past the end of the body would block until it does. When Content-Length is
+        # known, never ask for more than the bytes still outstanding: read(-1) returns
+        # the rest of the body, read(n) at most n bytes of it, and b'' when none is left.
+        if self._content_length is not None:
+            left = self._content_length - self._read
+            if sz == -1 or sz > left:
+                sz = left
         try:
             if _IS_MICROPYTHON and sz != -1:
                 # Known-length body on MicroPython: use the greedy drain (see _drain_read).

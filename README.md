@@ -198,7 +198,9 @@ Yielded by `async with session.get(...) as resp`:
 - `resp.headers` — response headers as a `dict` (case preserved as sent).
 - `resp.url` — the final URL (after redirects; includes appended `params`).
 - `await resp.read(sz=-1)` — body as `bytes`. Transparently inflates `gzip`/`deflate`
-  responses. With keep-alive, `read(-1)` is bounded by `Content-Length` so it can't block.
+  responses. Reads are bounded by `Content-Length`, so they can't block on a keep-alive
+  connection: `read(-1)` returns the rest of the body, `read(n)` at most `n` bytes, and
+  `b''` at the end, which lets a large body be streamed in pieces.
 - `await resp.text(encoding="utf-8")` — body decoded to `str`.
 - `await resp.json()` — body parsed from JSON.
 
@@ -341,6 +343,7 @@ so leaks are easy to spot.
 | `timeout_connect` | a never-completing connect aborts at the session timeout |
 | `timeout_read` | a stalled response aborts at the read timeout |
 | `timeout_generous` | a generous timeout does **not** disturb a normal request |
+| `read_pieces` | a body read in small pieces ends right after its last byte (no wait for the server to close) |
 | `timeout_override` | per-request `timeout=` overrides the session default |
 
 ### Configuration

@@ -427,9 +427,10 @@ async def test_speed():
     chunked = False
     next_mark = 262144  # log a progress line each 256 KB
     t0 = ticks_ms()
-    # Read the body straight off the stream in fixed-size chunks and discard it,
-    # so memory use stays flat regardless of download size. Dechunks transparently
-    # for chunked responses; reads raw for plain Content-Length bodies.
+    # Read the body in fixed-size chunks and discard it, so memory use stays flat
+    # regardless of download size. resp.read() ends at the end of the body, by
+    # Content-Length or by the last chunk. A body with neither ends when the
+    # server closes the connection: that one is read straight off the stream.
     try:
         async with aiohttp.ClientSession() as session:
             async with session.get(SPEED_URL) as resp:
@@ -439,7 +440,8 @@ async def test_speed():
                     check(False, 'speed download returns 200 (got %s)' % resp.status)
                     return
                 chunked = isinstance(resp, aiohttp.ChunkedClientResponse)
-                read = resp.read if chunked else resp.content.read
+                sized = chunked or resp._content_length is not None
+                read = resp.read if sized else resp.content.read
                 while True:
                     part = await read(SPEED_CHUNK_SIZE)
                     if not part:
@@ -647,6 +649,35 @@ async def test_timeout_generous():
     check(len(body) > 0, 'body read fully under timeout (%d bytes in %d ms)' % (len(body), dt))
 
 
+async def test_read_pieces():
+    # A body read in small pieces must end with b'' right after its last byte.
+    # On a keep-alive connection a read that asks for more than what is left
+    # would otherwise wait for the server to close the socket; the timeout here
+    # turns that wait into a failure.
+    step('GET /get, body read 64 bytes at a time')
+    parts = []
+    async with aiohttp.ClientSession(base_url=HTTP_BASE, timeout=10) as s:
+        async with s.get('/get') as r:
+            status = r.status
+            while status == 200:
+                part = await r.read(64)
+                if not part:
+                    break
+                parts.append(part)
+    if status >= 500:
+        raise ServiceUnavailable('/get -> %d' % status)
+    check(status == 200, 'GET /get returns 200 (got %s)' % status)
+    body = b''.join(parts)
+    step('%d bytes in %d reads' % (len(body), len(parts)))
+    check(max(len(p) for p in parts) <= 64, 'no read returned more than it was asked for')
+    try:
+        json.loads(body)
+        whole = True
+    except ValueError:
+        whole = False
+    check(whole, 'the pieces add up to the whole body (valid JSON)')
+
+
 async def test_timeout_override():
     # A per-request timeout must override the session default. Session default is
     # generous; the tight per-call value is what should fire.
@@ -684,6 +715,7 @@ TESTS = (
     ('timeout_connect', test_timeout_connect),
     ('timeout_read', test_timeout_read),
     ('timeout_generous', test_timeout_generous),
+    ('read_pieces', test_read_pieces),
     ('timeout_override', test_timeout_override),
 )
 
