@@ -159,6 +159,45 @@ def urlparse(uri):
         return URI(protocol, host, int(port), path)
 
 
+# Bytes that never appear in UTF-8 (RFC 3629): C0/C1 only start overlong forms
+# and F5..FF only code points above U+10FFFF.
+_UTF8_NEVER = tuple(bytes((b,)) for b in (0xC0, 0xC1) + tuple(range(0xF5, 0x100)))
+
+# Lead bytes whose second byte has a narrower range than 80..BF: outside it the
+# sequence is an overlong form (E0, F0), a surrogate (ED) or above U+10FFFF (F4).
+_UTF8_SECOND = (
+    (b'\xe0', 0xA0, 0xBF),
+    (b'\xed', 0x80, 0x9F),
+    (b'\xf0', 0x90, 0xBF),
+    (b'\xf4', 0x80, 0x8F),
+)
+
+
+def _utf8_strict(data):
+    """Finish the UTF-8 validation that MicroPython's decoder leaves out.
+
+    MicroPython checks only the shape of each sequence (a lead byte followed by
+    the right number of continuation bytes); CPython's decoder is fully strict.
+    `data` must already have passed the decoder, so every byte >= 0xC0 in it is
+    a lead byte. The scans run in C (bytes.find); Python only looks at the byte
+    after each E0/ED/F0/F4, so ASCII and most text cost a few C passes.
+    """
+    for never in _UTF8_NEVER:
+        if data.find(never) >= 0:
+            return False
+    for lead, lo, hi in _UTF8_SECOND:
+        i = data.find(lead)
+        while i >= 0:
+            if i + 1 >= len(data) or not lo <= data[i + 1] <= hi:
+                return False
+            i = data.find(lead, i + 2)
+    return True
+
+
+# After failing a connection, how long (seconds) to wait for the peer to close.
+_WS_FAIL_LINGER = 1
+
+
 class WebSocketMessage:
     def __init__(self, opcode, data):
         self.type = opcode
@@ -310,6 +349,14 @@ class WebSocketClient:
             if frame_opcode >= self.CLOSE:  # control frame
                 if not final:
                     await self._fail('fragmented control frame')
+                if frame_opcode == self.CLOSE and data:
+                    # Optional body: a 2-byte status code, then a UTF-8 reason.
+                    if len(data) == 1:
+                        await self._fail('close frame with a 1-byte payload')
+                    (code,) = struct.unpack('!H', data[:2])
+                    if not (1000 <= code <= 1003 or 1007 <= code <= 1014 or 3000 <= code <= 4999):
+                        await self._fail('invalid close code %d' % code)
+                    await self._text(data[2:])
                 send_opcode, data = self._process_websocket_frame(frame_opcode, data)
                 if send_opcode:  # pragma: no cover
                     await self.send(data, send_opcode)
@@ -327,18 +374,40 @@ class WebSocketClient:
                 opcode = frame_opcode
                 payload = data
             if final:
-                _, data = self._process_websocket_frame(opcode, payload)
-                return opcode, data
+                if opcode == self.TEXT:
+                    payload = await self._text(payload)
+                return opcode, payload
 
-    async def _fail(self, reason):
-        """Fail the connection on a protocol violation (close status 1002)."""
+    async def _text(self, payload):
+        """Decode a text payload; invalid UTF-8 fails the connection (1007)."""
+        try:
+            text = str(payload, 'utf-8')
+        except UnicodeError:
+            text = None
+        if text is None or (_IS_MICROPYTHON and not _utf8_strict(payload)):
+            await self._fail('invalid UTF-8 in text payload', 1007)
+        return text
+
+    async def _fail(self, reason, code=1002):
+        """Fail the connection: send a close frame with `code`, then raise.
+
+        1002 is a protocol violation, 1007 a text payload that is not UTF-8.
+        """
         if not self.closed:
             self.closed = True
             try:
-                await self.send(struct.pack('!H', 1002), self.CLOSE)
-            except OSError:
+                await self.send(struct.pack('!H', code), self.CLOSE)
+                # Let the peer close first (RFC 6455 section 7.1.1). Closing a
+                # socket that still holds unread data resets the connection,
+                # and the peer may then never see the close frame just sent.
+                await asyncio.wait_for(self._discard(), _WS_FAIL_LINGER)
+            except (OSError, asyncio.TimeoutError):
                 pass
-        raise WebSocketError(1002, reason)
+        raise WebSocketError(code, reason)
+
+    async def _discard(self):
+        while await self.reader.read(256):
+            pass
 
     async def send(self, data, opcode=None):
         frame = self._encode_websocket_frame(
@@ -360,6 +429,12 @@ class WebSocketClient:
             payload = b''
             return opcode, payload
         fin, opcode, has_mask, length = self._parse_frame_header(header)
+        if header[0] & 0x70:
+            await self._fail('reserved bits set (no extension was negotiated)')
+        if 2 < opcode < self.CLOSE or opcode > self.PONG:
+            await self._fail('reserved opcode %d' % opcode)
+        if opcode >= self.CLOSE and length > 125:
+            await self._fail('control frame payload longer than 125 bytes')
         if length == 126:  # Magic number, length header is 2 bytes
             (length,) = struct.unpack('!H', await self.reader.readexactly(2))
         elif length == 127:  # Magic number, length header is 8 bytes
