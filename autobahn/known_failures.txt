@@ -2,10 +2,7 @@
 # line. test_autobahn.py reports them but exits 0, so CI flags regressions only.
 # When a case starts passing the runner says so: delete its line.
 
-# aiohttp-cpython: 38 of 247 cases graded FAILED
-# 1.x empty text/binary message is not echoed
-aiohttp-cpython 1.1.1
-aiohttp-cpython 1.2.1
+# aiohttp-cpython: 23 of 247 cases graded FAILED
 # 2.x oversized ping payload is not rejected
 aiohttp-cpython 2.5
 # 3.x reserved bits are not rejected
@@ -22,21 +19,6 @@ aiohttp-cpython 4.1.5
 aiohttp-cpython 4.2.3
 aiohttp-cpython 4.2.4
 aiohttp-cpython 4.2.5
-# 5.x fragmentation: control frames between fragments, stray continuations
-aiohttp-cpython 5.1
-aiohttp-cpython 5.6
-aiohttp-cpython 5.7
-aiohttp-cpython 5.8
-aiohttp-cpython 5.9
-aiohttp-cpython 5.10
-aiohttp-cpython 5.11
-aiohttp-cpython 5.17
-aiohttp-cpython 5.18
-aiohttp-cpython 5.19
-aiohttp-cpython 5.20
-# 6.x empty text fragments; invalid UTF-8 not rejected
-aiohttp-cpython 6.1.1
-aiohttp-cpython 6.1.2
 # 7.x close frames: invalid UTF-8 reason, invalid close codes
 aiohttp-cpython 7.5.1
 aiohttp-cpython 7.9.1
@@ -49,10 +31,7 @@ aiohttp-cpython 7.9.7
 aiohttp-cpython 7.9.8
 aiohttp-cpython 7.9.9
 
-# aiohttp-micropython: 70 of 247 cases graded FAILED
-# 1.x empty text/binary message is not echoed
-aiohttp-micropython 1.1.1
-aiohttp-micropython 1.2.1
+# aiohttp-micropython: 55 of 247 cases graded FAILED
 # 2.x oversized ping payload is not rejected
 aiohttp-micropython 2.5
 # 3.x reserved bits are not rejected
@@ -69,21 +48,7 @@ aiohttp-micropython 4.1.5
 aiohttp-micropython 4.2.3
 aiohttp-micropython 4.2.4
 aiohttp-micropython 4.2.5
-# 5.x fragmentation: control frames between fragments, stray continuations
-aiohttp-micropython 5.1
-aiohttp-micropython 5.6
-aiohttp-micropython 5.7
-aiohttp-micropython 5.8
-aiohttp-micropython 5.9
-aiohttp-micropython 5.10
-aiohttp-micropython 5.11
-aiohttp-micropython 5.17
-aiohttp-micropython 5.18
-aiohttp-micropython 5.19
-aiohttp-micropython 5.20
-# 6.x empty text fragments; invalid UTF-8 not rejected
-aiohttp-micropython 6.1.1
-aiohttp-micropython 6.1.2
+# 6.x invalid UTF-8 not rejected
 aiohttp-micropython 6.3.1
 aiohttp-micropython 6.3.2
 aiohttp-micropython 6.4.1

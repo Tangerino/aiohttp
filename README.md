@@ -389,18 +389,17 @@ same on every push and attaches the report to the run as the `autobahn-report` a
 
 | Runtime | Cases | Pass | Failed |
 |---------|-------|------|--------|
-| CPython 3.13 | 247 | 209 | 38 |
-| MicroPython 1.26 (unix port) | 247 | 177 | 70 |
+| CPython 3.13 | 247 | 224 | 23 |
+| MicroPython 1.26 (unix port) | 247 | 192 | 55 |
 
 *Pass* counts the grades OK, NON-STRICT and INFORMATIONAL. Cases 9.* (very large
 messages) and 12.* / 13.* (permessage-deflate, not implemented) are excluded in
 [`autobahn/config/fuzzingserver.json`](autobahn/config/fuzzingserver.json).
 
 The cases that fail today are listed in
-[`autobahn/known_failures.txt`](autobahn/known_failures.txt): empty messages are not
-echoed, reserved bits and opcodes are not rejected, control frames between fragments are
-mishandled, invalid close codes are accepted, and on MicroPython invalid UTF-8 is not
-rejected. Known failures are reported but do not fail the run, so the exit status flags
+[`autobahn/known_failures.txt`](autobahn/known_failures.txt): reserved bits, reserved
+opcodes and oversized pings are not rejected, invalid close codes are accepted, and on
+MicroPython invalid UTF-8 is not rejected. Known failures are reported but do not fail the run, so the exit status flags
 regressions only; when one starts passing, the runner says which line to delete.
 
 ## Credits
