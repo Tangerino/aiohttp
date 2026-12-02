@@ -520,6 +520,11 @@ HttpVersion11 = 'HTTP/1.1'
 _UNSET = object()
 
 
+# Methods that may be sent again when a send on a reused socket fails (RFC 9110,
+# 9.2.2). POST and PATCH are not among them.
+_IDEMPOTENT = ('GET', 'HEAD', 'PUT', 'DELETE', 'OPTIONS')
+
+
 def _with_timeout(aw, timeout):
     # asyncio.wait_for exists on both MicroPython (>=1.13) and CPython, and a
     # None timeout short-circuits to a plain await on both -- so this is free
@@ -917,6 +922,10 @@ class ClientSession:
                 asyncio.open_connection(host, port, ssl=ssl), timeout
             )
             _log('[HTTP] connected {}:{} in {}ms (tcp+tls)'.format(host, port, ticks_diff(ticks_ms(), _tc)))
+            # The session owns the socket from here on, so that a failed or
+            # timed-out send cannot leave it open with nothing to close it.
+            self._reader = reader
+            self._writer = writer
             self._conn_key = conn_key
             reused = False
         self.last_reused = reused  # instrumentation
@@ -947,22 +956,28 @@ class ClientSession:
         try:
             writer.write(query)
             await _with_timeout(writer.drain(), timeout)
+        except asyncio.TimeoutError:
+            # A timeout is not a dead socket, and must not be retried: on CPython
+            # it is an OSError too. _request() drops the connection.
+            raise
         except OSError:
             # A reused keep-alive socket died on write — reconnect once and resend.
             # (OSError alone: it covers ConnectionError on CPython, and MicroPython
             # has no ConnectionError -- naming it here raised NameError instead.)
-            if not reused:
-                raise
             await self._close_conn()
+            # Only a request that is safe to send twice: the failed send may have
+            # reached the server all the same.
+            if not reused or method not in _IDEMPOTENT:
+                raise
             reader, writer = await _with_timeout(
                 asyncio.open_connection(host, port, ssl=ssl), timeout
             )
+            self._reader = reader
+            self._writer = writer
             self._conn_key = conn_key
             self.last_reused = False  # instrumentation: stale socket forced a reconnect
             writer.write(query)
             await _with_timeout(writer.drain(), timeout)
-        self._reader = reader
-        self._writer = writer
         if not is_handshake:
             return reader
         else:

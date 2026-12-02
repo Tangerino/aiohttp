@@ -283,7 +283,7 @@ with these changes:
 | Packaging | `aiohttp/` package, two modules | single `aiohttp.py` |
 | Runtime | MicroPython only | MicroPython **and** CPython (stdlib-only) |
 | Timeouts | `# TODO: Implement timeouts` | per-operation timeout (connect/send/read) via `asyncio.wait_for`, session default + per-request override |
-| Connection | HTTP/1.0, `Connection: close`, one socket per request | HTTP/1.1 **keep-alive**: one TCP/TLS socket reused per host, with stale-socket detection + one transparent reconnect |
+| Connection | HTTP/1.0, `Connection: close`, one socket per request | HTTP/1.1 **keep-alive**: one TCP/TLS socket reused per host, with stale-socket detection + one transparent reconnect (when the send itself fails, only GET, HEAD, PUT, DELETE and OPTIONS are sent again) |
 | Body tracking | none | tracks `Content-Length` / bytes read so keep-alive knows when the socket is drained; HEAD and 204/304 pinned to empty body |
 | gzip/deflate | MicroPython `deflate` module only (prints a warning if missing) | falls back to stdlib `zlib` on CPython |
 | Header parsing | case-**sensitive** match on `Transfer-Encoding:` / `Location:` | case-**insensitive** (handles lowercased headers from go-httpbin / HTTP/2 proxies) |
@@ -345,6 +345,9 @@ so leaks are easy to spot.
 | `timeout_generous` | a generous timeout does **not** disturb a normal request |
 | `read_pieces` | a body read in small pieces ends right after its last byte (no wait for the server to close) |
 | `dead_socket` | a request on a keep-alive socket that died reconnects and succeeds |
+| `post_not_resent` | a POST whose send failed raises `OSError` and is not sent a second time |
+| `send_timeout` | a send that times out on a reused socket raises `TimeoutError`, with no reconnect |
+| `resend_fails` | when the resend fails too, the connection opened for it is closed |
 | `timeout_override` | per-request `timeout=` overrides the session default |
 
 ### Configuration
