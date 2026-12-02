@@ -95,7 +95,14 @@ python test_aiohttp.py                  # runs the suite against real endpoints
 
 ### On a board (MicroPython)
 
-Copy the single module to the device root and `import aiohttp` finds it:
+Install it with [`mip`](https://docs.micropython.org/en/latest/reference/packages.html)
+straight from this repo:
+
+```bash
+mpremote mip install github:Tangerino/aiohttp
+```
+
+Or copy the single module to the device root and `import aiohttp` finds it:
 
 ```bash
 mpremote connect /dev/tty.usbserial-1330 cp aiohttp.py :
@@ -103,8 +110,9 @@ mpremote connect /dev/tty.usbserial-1330 cp aiohttp.py :
 
 Make sure no package form shadows it — if a previous deploy left `:lib/aiohttp/`, remove
 it first (`mpremote ... rm -r :lib/aiohttp`), since a package directory takes precedence
-over a same-named `.py` module. (Avoid `mip install aiohttp`: that pulls the upstream
-package form, not this single-module copy.)
+over a same-named `.py` module. (Avoid the bare `mip install aiohttp`, without the
+`github:Tangerino/` prefix: that pulls the upstream package form, not this single-module
+copy.)
 
 ## Cross-runtime development benefits
 

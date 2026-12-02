@@ -1,0 +1,10 @@
+{
+  "urls": [
+    [
+      "aiohttp.py",
+      "github:Tangerino/aiohttp/aiohttp.py"
+    ]
+  ],
+  "deps": [],
+  "version": "0.1.0"
+}
