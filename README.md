@@ -344,6 +344,7 @@ so leaks are easy to spot.
 | `timeout_read` | a stalled response aborts at the read timeout |
 | `timeout_generous` | a generous timeout does **not** disturb a normal request |
 | `read_pieces` | a body read in small pieces ends right after its last byte (no wait for the server to close) |
+| `dead_socket` | a request on a keep-alive socket that died reconnects and succeeds |
 | `timeout_override` | per-request `timeout=` overrides the session default |
 
 ### Configuration

@@ -678,6 +678,38 @@ async def test_read_pieces():
     check(whole, 'the pieces add up to the whole body (valid JSON)')
 
 
+def _kill_socket(writer):
+    # Close the connection underneath the session, as if it had died while idle.
+    transport = getattr(writer, 'transport', None)
+    if transport is not None:
+        transport.abort()  # CPython
+    else:
+        writer.s.close()  # MicroPython: the stream's socket
+
+
+async def test_dead_socket():
+    # A kept-alive socket that died between two requests makes the send fail.
+    # The client must reconnect once and resend, not surface the error.
+    step('two GET /get on one session, killing the socket in between')
+    async with aiohttp.ClientSession(base_url=HTTP_BASE, timeout=10) as s:
+        async with s.get('/get') as r:
+            first = r.status
+            await r.read()
+        if first >= 500:
+            raise ServiceUnavailable('/get -> %d' % first)
+        if s._writer is None:
+            raise SkipTest('the server did not keep the connection alive')
+        _kill_socket(s._writer)
+        await asyncio.sleep(0)
+        async with s.get('/get') as r:
+            second = r.status
+            await r.read()
+            reused = s.last_reused
+    check(first == 200, 'first request returns 200 (got %s)' % first)
+    check(second == 200, 'request on a dead keep-alive socket returns 200 (got %s)' % second)
+    check(not reused, 'the dead socket was replaced by a new connection')
+
+
 async def test_timeout_override():
     # A per-request timeout must override the session default. Session default is
     # generous; the tight per-call value is what should fire.
@@ -716,6 +748,7 @@ TESTS = (
     ('timeout_read', test_timeout_read),
     ('timeout_generous', test_timeout_generous),
     ('read_pieces', test_read_pieces),
+    ('dead_socket', test_dead_socket),
     ('timeout_override', test_timeout_override),
 )
 
