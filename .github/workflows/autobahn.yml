@@ -1,0 +1,84 @@
+name: Autobahn
+
+# Runs the WebSocket client through Autobahn|Testsuite, the de-facto RFC 6455
+# conformance suite, on CPython and on the MicroPython unix port. The graded
+# HTML report is attached to the run as the "autobahn-report" artifact.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  # MicroPython version the client is exercised on. Bumping it also
+  # invalidates the build cache below.
+  MICROPYTHON_VERSION: v1.26.0
+
+jobs:
+  autobahn:
+    name: WebSocket conformance
+    # Pinned image: the MicroPython build below needs a toolchain of its era.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Start the Autobahn fuzzing server
+        run: |
+          mkdir -p autobahn/reports
+          docker run -d --name fuzzingserver -p 9001:9001 \
+            -v "$PWD/autobahn/config:/config" \
+            -v "$PWD/autobahn/reports:/reports" \
+            crossbario/autobahn-testsuite
+          for _ in $(seq 1 60); do
+            if (echo > /dev/tcp/127.0.0.1/9001) 2>/dev/null; then
+              echo "fuzzing server is up"
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs fuzzingserver
+          exit 1
+
+      - name: Run the cases under CPython
+        run: python test_autobahn.py
+
+      - name: Cache MicroPython build
+        id: cache-mp
+        if: success() || failure()
+        uses: actions/cache@v5
+        with:
+          path: micropython
+          key: micropython-${{ env.MICROPYTHON_VERSION }}-ubuntu-24.04-v1
+
+      - name: Build MicroPython unix port
+        if: (success() || failure()) && steps.cache-mp.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          sudo apt-get update
+          sudo apt-get install -y build-essential libffi-dev pkg-config
+          git clone --branch ${{ env.MICROPYTHON_VERSION }} \
+            https://github.com/micropython/micropython.git micropython
+          make -C micropython/mpy-cross
+          make -C micropython/ports/unix submodules
+          make -C micropython/ports/unix
+
+      - name: Run the cases under MicroPython
+        if: success() || failure()
+        run: micropython/ports/unix/build-standard/micropython test_autobahn.py
+
+      - name: Fuzzing server log
+        if: always()
+        run: docker logs fuzzingserver 2>&1 | tail -n 40
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: autobahn-report
+          path: autobahn/reports/clients

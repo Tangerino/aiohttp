@@ -20,3 +20,6 @@ venv/
 
 # Local scratch / announcement drafts
 discord_post.md
+
+# Autobahn|Testsuite reports (written by the fuzzing server)
+autobahn/reports/

@@ -1,0 +1,5 @@
+# Autobahn cases this client is known to fail today, one "<agent> <case id>" per
+# line. test_autobahn.py reports them but exits 0, so CI flags regressions only.
+# When a case starts passing the runner says so: delete its line.
+#
+# Empty: no case is graded FAILED on CPython or MicroPython.

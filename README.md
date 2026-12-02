@@ -3,6 +3,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![CPython 3.13](https://img.shields.io/badge/CPython-3.13-blue.svg)](https://www.python.org/downloads/)
 [![MicroPython 1.26](https://img.shields.io/badge/MicroPython-1.26-blue.svg)](https://micropython.org/)
+[![Autobahn](https://github.com/Tangerino/aiohttp/actions/workflows/autobahn.yml/badge.svg)](https://github.com/Tangerino/aiohttp/actions/workflows/autobahn.yml)
+[![RFC 6455: 247/247 Autobahn cases](https://img.shields.io/badge/RFC%206455-247%2F247%20Autobahn%20cases-brightgreen.svg)](#websocket-conformance-autobahntestsuite)
 
 **An async HTTP + WebSocket client that runs unchanged on CPython and MicroPython — one small file, no dependencies.**
 
@@ -34,6 +36,11 @@ in the loop.
   OTA). CPython is unaffected and keeps the builtin path. See *Connection diagnostics*
   below to observe it.
 - **HTTP *and* WebSocket** in the same module, behind one `ClientSession`.
+- **A WebSocket client that passes Autobahn.** All 247 cases of the
+  [Autobahn|Testsuite](https://github.com/crossbario/autobahn-testsuite), the de-facto
+  RFC 6455 conformance suite, pass on CPython **and** on MicroPython, and CI runs them
+  again on every change. See
+  [WebSocket conformance](#websocket-conformance-autobahntestsuite).
 
 ## Hello, HTTP
 
@@ -204,11 +211,24 @@ Yielded by `async with session.ws_connect(url) as ws`:
 
 - `await ws.send_str(s)` / `await ws.send_bytes(b)` / `await ws.send_json(obj)`
 - `await ws.receive_str()` / `await ws.receive_bytes()` / `await ws.receive_json()`
-- `async for msg in ws:` — iterate frames; each `msg` has `msg.type` (a `WSMsgType`)
-  and `msg.data`.
+- `async for msg in ws:` — iterate messages; each `msg` has `msg.type` (a `WSMsgType`)
+  and `msg.data`. A message split across several frames arrives as one `msg`, and an
+  empty message arrives with empty `data`.
 - `await ws.close()`
 
 `WSMsgType` constants: `TEXT` (1), `BINARY` (2), `ERROR` (258).
+
+Pings are answered automatically, including the ones a server sends between the
+fragments of a message. If the peer breaks the protocol, the client fails the connection:
+it sends a close frame, waits up to a second for the peer to close, and raises
+`aiohttp.WebSocketError`, whose `.code` holds the close status sent:
+
+- `1002` — a framing violation: reserved bits or opcodes, a control frame that is
+  fragmented or longer than 125 bytes, a continuation frame with nothing to continue, a
+  new message inside a fragmented one, an invalid close code.
+- `1007` — a text message or close reason that is not valid UTF-8. The check is strict on
+  both runtimes: on MicroPython the client adds the overlong, surrogate and out-of-range
+  checks that the built-in decoder skips.
 
 ### Timeouts
 
@@ -269,6 +289,7 @@ with these changes:
 | Request bytes | bytes-`%` formatting + `writer.awrite()` (MicroPython-only) | build as `str` then `.encode()`, `writer.write()` + `drain()` (works on both) |
 | Body read (MicroPython) | `StreamReader.readexactly()` — yields to the poller per TLS record (~1 record/wakeup, stalls over TLS) | greedy socket drain, only sleeps on `EAGAIN` — **~12× faster** body transfer over HTTPS; CPython keeps the builtin path |
 | Diagnostics | none | optional `set_logger()` hook emitting one-line DNS / connect / TLS / keep-alive traces (no-op by default) |
+| WebSocket receive | drops empty messages; appends every frame after a non-final one to the message, so a ping between fragments corrupts it; returns a ping that carries a payload to the caller | delivers empty messages; reassembles fragments per RFC 6455 and answers control frames in between; pings never reach the caller; protocol violations and invalid UTF-8 fail the connection and raise `WebSocketError` (passes Autobahn\|Testsuite) |
 | Default version | `HttpVersion10` | `HttpVersion11` |
 
 The HTTP/WebSocket framing, the public `ClientSession` / `ClientResponse` /
@@ -276,6 +297,14 @@ The HTTP/WebSocket framing, the public `ClientSession` / `ClientResponse` /
 upstream.
 
 ## Tests
+
+Two suites, each one file that runs on both runtimes:
+
+- [`test_aiohttp.py`](test_aiohttp.py): the client against real HTTP/WebSocket
+  endpoints, on a PC or on a board;
+- [`test_autobahn.py`](test_autobahn.py): the WebSocket client against the RFC 6455
+  conformance suite, **247 of 247 cases passing** on CPython and MicroPython
+  ([details](#websocket-conformance-autobahntestsuite)).
 
 [`test_aiohttp.py`](test_aiohttp.py) is a live functional suite that exercises the client
 against real HTTP/WebSocket endpoints. It runs on **both** runtimes — the same file, the
@@ -356,6 +385,45 @@ Option B copies to flash (persistent): `cp aiohttp.py : + cp test_aiohttp.py :`,
 - **Lots of `SKIP` lines** — the configured host is overloaded (5xx) or unreachable; the
   client is fine. Re-run or point the endpoints at a healthier host. (httpbin.org in
   particular is often rate-limited.)
+
+### WebSocket conformance (Autobahn|Testsuite)
+
+[`test_autobahn.py`](test_autobahn.py) runs the WebSocket client through the
+[Autobahn|Testsuite](https://github.com/crossbario/autobahn-testsuite) fuzzing server,
+the de-facto conformance suite for RFC 6455. The server drives the client through each
+case (framing, pings, fragmentation, UTF-8, close handling) and grades it. Start the
+server with Docker, then run the same file on either runtime:
+
+```bash
+docker run --rm -p 9001:9001 \
+    -v "$PWD/autobahn/config:/config" -v "$PWD/autobahn/reports:/reports" \
+    crossbario/autobahn-testsuite
+
+python test_autobahn.py             # CPython
+micropython test_autobahn.py        # MicroPython unix port
+python test_autobahn.py 1 40        # only cases 1..40
+```
+
+The graded HTML report is written to `autobahn/reports/clients/index.html`, and the run
+ends with a summary. The [Autobahn workflow](.github/workflows/autobahn.yml) does the
+same on every push and attaches the report to the run as the `autobahn-report` artifact.
+
+| Runtime | Cases | Pass | Failed |
+|---------|-------|------|--------|
+| CPython 3.13 | 247 | 247 | 0 |
+| MicroPython 1.26 (unix port) | 247 | 247 | 0 |
+
+*Pass* counts the grades OK, NON-STRICT and INFORMATIONAL. Cases 9.* (very large
+messages) and 12.* / 13.* (permessage-deflate, not implemented) are excluded in
+[`autobahn/config/fuzzingserver.json`](autobahn/config/fuzzingserver.json).
+
+On both runtimes 240 cases are graded OK, 4 NON-STRICT and 3 INFORMATIONAL. The
+NON-STRICT ones are 6.4.1 to 6.4.4: invalid UTF-8 inside a fragmented text message is
+rejected when the message completes, not at the offending byte.
+
+[`autobahn/known_failures.txt`](autobahn/known_failures.txt) lists cases that are known
+to be graded FAILED; it is empty today. Cases listed there are reported but do not fail
+the run, so the exit status flags regressions only.
 
 ## Credits
 
