@@ -171,6 +171,14 @@ class WSMsgType:
     ERROR = 258
 
 
+class WebSocketError(Exception):
+    """The peer broke the WebSocket protocol; `code` is the close status sent."""
+
+    def __init__(self, code, message):
+        super().__init__(code, message)
+        self.code = code
+
+
 class WebSocketClient:
     CONT = 0
     TEXT = 1
@@ -288,20 +296,49 @@ class WebSocketClient:
             header = header[:-2]
 
     async def receive(self):
+        """Return the next message as (opcode, data); data may be empty.
+
+        A message can span several frames (RFC 6455 section 5.4): the first
+        carries the opcode, the rest are CONT frames, and control frames may be
+        interleaved between them. PING is answered and PONG dropped here without
+        disturbing the message being assembled; CLOSE is echoed and returned.
+        """
+        opcode = None  # opcode of the message being assembled, None = idle
+        payload = b''
         while True:
-            opcode, payload, final = await self._read_frame()
-            while not final:
-                # original opcode must be preserved
-                _, morepayload, final = await self._read_frame()
-                payload += morepayload
-            send_opcode, data = self._process_websocket_frame(opcode, payload)
-            if send_opcode:  # pragma: no cover
-                await self.send(data, send_opcode)
-            if opcode == self.CLOSE:
-                self.closed = True
+            frame_opcode, data, final = await self._read_frame()
+            if frame_opcode >= self.CLOSE:  # control frame
+                if not final:
+                    await self._fail('fragmented control frame')
+                send_opcode, data = self._process_websocket_frame(frame_opcode, data)
+                if send_opcode:  # pragma: no cover
+                    await self.send(data, send_opcode)
+                if frame_opcode == self.CLOSE:
+                    self.closed = True
+                    return frame_opcode, data
+                continue
+            if frame_opcode == self.CONT:
+                if opcode is None:
+                    await self._fail('continuation frame with nothing to continue')
+                payload += data
+            elif opcode is not None:
+                await self._fail('new message started inside a fragmented one')
+            else:
+                opcode = frame_opcode
+                payload = data
+            if final:
+                _, data = self._process_websocket_frame(opcode, payload)
                 return opcode, data
-            elif data:  # pragma: no branch
-                return opcode, data
+
+    async def _fail(self, reason):
+        """Fail the connection on a protocol violation (close status 1002)."""
+        if not self.closed:
+            self.closed = True
+            try:
+                await self.send(struct.pack('!H', 1002), self.CLOSE)
+            except OSError:
+                pass
+        raise WebSocketError(1002, reason)
 
     async def send(self, data, opcode=None):
         frame = self._encode_websocket_frame(
