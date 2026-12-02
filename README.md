@@ -204,11 +204,18 @@ Yielded by `async with session.ws_connect(url) as ws`:
 
 - `await ws.send_str(s)` / `await ws.send_bytes(b)` / `await ws.send_json(obj)`
 - `await ws.receive_str()` / `await ws.receive_bytes()` / `await ws.receive_json()`
-- `async for msg in ws:` — iterate frames; each `msg` has `msg.type` (a `WSMsgType`)
-  and `msg.data`.
+- `async for msg in ws:` — iterate messages; each `msg` has `msg.type` (a `WSMsgType`)
+  and `msg.data`. A message split across several frames arrives as one `msg`, and an
+  empty message arrives with empty `data`.
 - `await ws.close()`
 
 `WSMsgType` constants: `TEXT` (1), `BINARY` (2), `ERROR` (258).
+
+Pings are answered automatically, including the ones a server sends between the
+fragments of a message. If the peer breaks the framing rules (a continuation frame with
+nothing to continue, a new message inside a fragmented one, a fragmented control frame),
+the client sends close status 1002 and raises `aiohttp.WebSocketError`; its `.code` holds
+the status.
 
 ### Timeouts
 
@@ -269,6 +276,7 @@ with these changes:
 | Request bytes | bytes-`%` formatting + `writer.awrite()` (MicroPython-only) | build as `str` then `.encode()`, `writer.write()` + `drain()` (works on both) |
 | Body read (MicroPython) | `StreamReader.readexactly()` — yields to the poller per TLS record (~1 record/wakeup, stalls over TLS) | greedy socket drain, only sleeps on `EAGAIN` — **~12× faster** body transfer over HTTPS; CPython keeps the builtin path |
 | Diagnostics | none | optional `set_logger()` hook emitting one-line DNS / connect / TLS / keep-alive traces (no-op by default) |
+| WebSocket receive | drops empty messages; appends every frame after a non-final one to the message, so a ping between fragments corrupts it; returns a ping that carries a payload to the caller | delivers empty messages; reassembles fragments per RFC 6455 and answers control frames in between; pings never reach the caller; framing violations raise `WebSocketError` |
 | Default version | `HttpVersion10` | `HttpVersion11` |
 
 The HTTP/WebSocket framing, the public `ClientSession` / `ClientResponse` /
