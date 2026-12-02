@@ -3,6 +3,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![CPython 3.13](https://img.shields.io/badge/CPython-3.13-blue.svg)](https://www.python.org/downloads/)
 [![MicroPython 1.26](https://img.shields.io/badge/MicroPython-1.26-blue.svg)](https://micropython.org/)
+[![Autobahn](https://github.com/Tangerino/aiohttp/actions/workflows/autobahn.yml/badge.svg)](https://github.com/Tangerino/aiohttp/actions/workflows/autobahn.yml)
+[![RFC 6455: 247/247 Autobahn cases](https://img.shields.io/badge/RFC%206455-247%2F247%20Autobahn%20cases-brightgreen.svg)](#websocket-conformance-autobahntestsuite)
 
 **An async HTTP + WebSocket client that runs unchanged on CPython and MicroPython — one small file, no dependencies.**
 
@@ -34,6 +36,11 @@ in the loop.
   OTA). CPython is unaffected and keeps the builtin path. See *Connection diagnostics*
   below to observe it.
 - **HTTP *and* WebSocket** in the same module, behind one `ClientSession`.
+- **A WebSocket client that passes Autobahn.** All 247 cases of the
+  [Autobahn|Testsuite](https://github.com/crossbario/autobahn-testsuite), the de-facto
+  RFC 6455 conformance suite, pass on CPython **and** on MicroPython, and CI runs them
+  again on every change. See
+  [WebSocket conformance](#websocket-conformance-autobahntestsuite).
 
 ## Hello, HTTP
 
@@ -290,6 +297,14 @@ The HTTP/WebSocket framing, the public `ClientSession` / `ClientResponse` /
 upstream.
 
 ## Tests
+
+Two suites, each one file that runs on both runtimes:
+
+- [`test_aiohttp.py`](test_aiohttp.py): the client against real HTTP/WebSocket
+  endpoints, on a PC or on a board;
+- [`test_autobahn.py`](test_autobahn.py): the WebSocket client against the RFC 6455
+  conformance suite, **247 of 247 cases passing** on CPython and MicroPython
+  ([details](#websocket-conformance-autobahntestsuite)).
 
 [`test_aiohttp.py`](test_aiohttp.py) is a live functional suite that exercises the client
 against real HTTP/WebSocket endpoints. It runs on **both** runtimes — the same file, the
