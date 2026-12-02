@@ -35,8 +35,10 @@ jobs:
             -v "$PWD/autobahn/config:/config" \
             -v "$PWD/autobahn/reports:/reports" \
             crossbario/autobahn-testsuite
+          # Wait for an answer, not for the port: Docker accepts connections on
+          # the published port before the server listens, and resets them.
           for _ in $(seq 1 60); do
-            if (echo > /dev/tcp/127.0.0.1/9001) 2>/dev/null; then
+            if curl -s -o /dev/null --max-time 2 http://127.0.0.1:9001/; then
               echo "fuzzing server is up"
               exit 0
             fi
